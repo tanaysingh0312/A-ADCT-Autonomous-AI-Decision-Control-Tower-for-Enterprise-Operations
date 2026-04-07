@@ -1,0 +1,23 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: aadct-config
+  namespace: aadct
+data:
+  AADCT_ENV: "production"
+  AADCT_BROKER_TYPE: "redis"
+  REDIS_URL: "redis://redis-service.aadct.svc.cluster.local:6379"
+  LOG_LEVEL: "INFO"
+  DRY_RUN_MODE: "false"
+  LLM_PROVIDER: "none"
+  K8S_IN_CLUSTER: "true"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: aadct-secrets
+  namespace: aadct
+type: Opaque
+stringData:
+  OPENAI_API_KEY: ""
+  KAFKA_BOOTSTRAP_SERVERS: "kafka.aadct.svc.cluster.local:9092"

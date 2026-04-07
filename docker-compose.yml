@@ -1,0 +1,219 @@
+# A-ADCT Docker Compose — All 9 Microservices
+# Usage: docker-compose up -d
+
+version: "3.9"
+
+x-service-defaults: &service-defaults
+  restart: unless-stopped
+  networks:
+    - aadct-net
+  environment: &env-defaults
+    AADCT_BROKER_TYPE: redis
+    REDIS_URL: redis://redis:6379
+    LOG_LEVEL: INFO
+    AADCT_ENV: production
+
+services:
+  # ─── Infrastructure ──────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+    volumes:
+      - redis-data:/data
+    networks:
+      - aadct-net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  # ─── Telemetry Service ───────────────────────────────────────────
+  telemetry-service:
+    <<: *service-defaults
+    build:
+      context: .
+      args:
+        SERVICE_NAME: telemetry
+    ports:
+      - "8001:8001"
+    environment:
+      <<: *env-defaults
+      AADCT_SERVICE_NAME: telemetry-service
+      AADCT_PORT: 8001
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  # ─── Anomaly Service ─────────────────────────────────────────────
+  anomaly-service:
+    <<: *service-defaults
+    build:
+      context: .
+      args:
+        SERVICE_NAME: anomaly
+    ports:
+      - "8002:8002"
+    environment:
+      <<: *env-defaults
+      AADCT_SERVICE_NAME: anomaly-service
+      AADCT_PORT: 8002
+    depends_on:
+      - telemetry-service
+
+  # ─── Operations Agent ───────────────────────────────────────────
+  ops-agent-service:
+    <<: *service-defaults
+    build:
+      context: .
+      args:
+        SERVICE_NAME: ops_agent
+    ports:
+      - "8003:8003"
+    environment:
+      <<: *env-defaults
+      AADCT_SERVICE_NAME: ops-agent-service
+      AADCT_PORT: 8003
+    depends_on:
+      - anomaly-service
+
+  # ─── Risk Agent ─────────────────────────────────────────────────
+  risk-agent-service:
+    <<: *service-defaults
+    build:
+      context: .
+      args:
+        SERVICE_NAME: risk_agent
+    ports:
+      - "8004:8004"
+    environment:
+      <<: *env-defaults
+      AADCT_SERVICE_NAME: risk-agent-service
+      AADCT_PORT: 8004
+    depends_on:
+      - anomaly-service
+
+  # ─── Cost Agent ─────────────────────────────────────────────────
+  cost-agent-service:
+    <<: *service-defaults
+    build:
+      context: .
+      args:
+        SERVICE_NAME: cost_agent
+    ports:
+      - "8005:8005"
+    environment:
+      <<: *env-defaults
+      AADCT_SERVICE_NAME: cost-agent-service
+      AADCT_PORT: 8005
+    depends_on:
+      - anomaly-service
+
+  # ─── Critic Agent ───────────────────────────────────────────────
+  critic-agent-service:
+    <<: *service-defaults
+    build:
+      context: .
+      args:
+        SERVICE_NAME: critic_agent
+    ports:
+      - "8006:8006"
+    environment:
+      <<: *env-defaults
+      AADCT_SERVICE_NAME: critic-agent-service
+      AADCT_PORT: 8006
+      LLM_PROVIDER: none
+
+  # ─── Orchestrator ───────────────────────────────────────────────
+  orchestrator-service:
+    <<: *service-defaults
+    build:
+      context: .
+      args:
+        SERVICE_NAME: orchestrator
+    ports:
+      - "8007:8007"
+    environment:
+      <<: *env-defaults
+      AADCT_SERVICE_NAME: orchestrator-service
+      AADCT_PORT: 8007
+    volumes:
+      - model-checkpoints:/app/checkpoints
+    depends_on:
+      - ops-agent-service
+      - risk-agent-service
+      - cost-agent-service
+      - critic-agent-service
+
+  # ─── Execution Service ──────────────────────────────────────────
+  execution-service:
+    <<: *service-defaults
+    build:
+      context: .
+      args:
+        SERVICE_NAME: execution
+    ports:
+      - "8008:8008"
+    environment:
+      <<: *env-defaults
+      AADCT_SERVICE_NAME: execution-service
+      AADCT_PORT: 8008
+      DRY_RUN_MODE: "true"
+    depends_on:
+      - orchestrator-service
+
+  # ─── Audit Service ──────────────────────────────────────────────
+  audit-service:
+    <<: *service-defaults
+    build:
+      context: .
+      args:
+        SERVICE_NAME: audit
+    ports:
+      - "8009:8009"
+    environment:
+      <<: *env-defaults
+      AADCT_SERVICE_NAME: audit-service
+      AADCT_PORT: 8009
+    depends_on:
+      - execution-service
+
+  # ─── Monitoring ─────────────────────────────────────────────────
+  prometheus:
+    image: prom/prometheus:latest
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./deploy/infra/prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus-data:/prometheus
+    networks:
+      - aadct-net
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.retention.time=7d'
+
+  grafana:
+    image: grafana/grafana:latest
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: aadct-admin
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - grafana-data:/var/lib/grafana
+    networks:
+      - aadct-net
+    depends_on:
+      - prometheus
+
+volumes:
+  redis-data:
+  model-checkpoints:
+  prometheus-data:
+  grafana-data:
+
+networks:
+  aadct-net:
+    driver: bridge

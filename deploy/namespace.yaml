@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: aadct
+  labels:
+    app.kubernetes.io/part-of: aadct
+    app.kubernetes.io/managed-by: aadct-platform

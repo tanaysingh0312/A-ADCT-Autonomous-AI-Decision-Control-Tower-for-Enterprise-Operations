@@ -1,0 +1,105 @@
+@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@300;400;500;600;700;800;900&family=Outfit:wght@400;500;600;700;800;900&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root, .dark {
+    /* ─── Uniform Light Mode (Restored for Stability) ─── */
+    --background: 210 40% 98%;
+    --foreground: 222 47% 11%;
+
+    --card: 0 0% 100%;
+    --card-foreground: 222 47% 11%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 222 47% 11%;
+
+    --primary: 221 90% 56%;
+    --primary-foreground: 0 0% 100%;
+
+    --secondary: 210 40% 96%;
+    --secondary-foreground: 222 47% 20%;
+
+    --muted: 210 40% 96%;
+    --muted-foreground: 215 16% 47%;
+
+    --accent: 210 40% 94%;
+    --accent-foreground: 221 90% 50%;
+
+    --destructive: 0 84% 60%;
+    --destructive-foreground: 0 0% 100%;
+
+    --warning: 38 92% 50%;
+    --warning-foreground: 38 92% 10%;
+
+    --success: 142 71% 45%;
+    --success-foreground: 0 0% 100%;
+
+    --info: 199 89% 48%;
+    --info-foreground: 0 0% 100%;
+
+    --border: 214 32% 91%;
+    --input: 214 32% 91%;
+    --ring: 221 90% 56%;
+
+    --radius: 0.75rem;
+
+    /* Glow / Chart colors */
+    --glow-primary: 221 90% 56%;
+    --glow-success: 142 71% 45%;
+    --glow-destructive: 0 84% 60%;
+    --glow-warning: 38 92% 50%;
+    --glow-info: 199 89% 48%;
+
+    --chart-1: 221 90% 56%;
+    --chart-2: 142 71% 45%;
+    --chart-3: 0 84% 60%;
+    --chart-4: 38 92% 50%;
+    --chart-5: 199 89% 48%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-family: 'Inter', 'Outfit', system-ui, sans-serif;
+  }
+}
+
+@layer components {
+  /* Restoration of core classes used in components */
+  .platform-card {
+    background: hsl(0, 0%, 100%);
+    border: 1px solid hsl(214, 32%, 91%);
+    border-radius: var(--radius);
+    box-shadow: 0 1px 3px 0 hsl(222, 47%, 11%, 0.04), 0 4px 12px -2px hsl(222, 47%, 11%, 0.06);
+    transition: all 0.2s ease;
+  }
+
+  .platform-card:hover { transform: translateY(-2px); border-color: hsl(214, 32%, 85%); }
+
+  .platform-card-primary { border-left: 3px solid hsl(221, 90%, 56%); }
+  .platform-card-success { border-left: 3px solid hsl(142, 71%, 45%); }
+  .platform-card-destructive { border-left: 3px solid hsl(0, 84%, 60%); }
+  .platform-card-warning { border-left: 3px solid hsl(38, 92%, 50%); }
+  .platform-card-info { border-left: 3px solid hsl(199, 89%, 48%); }
+
+  .glass-card { @apply platform-card; }
+  .status-pulse { animation: pulse-dot 2.5s ease-in-out infinite; }
+  @keyframes pulse-dot { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.65; transform: scale(0.9); } }
+
+  .grid-pattern {
+    background-image: linear-gradient(hsl(214, 32%, 91%, 0.5) 1px, transparent 1px), linear-gradient(90deg, hsl(214, 32%, 91%, 0.5) 1px, transparent 1px);
+    background-size: 40px 40px;
+  }
+
+  .animate-fade-in { animation: fade-in 0.4s ease-out forwards; }
+  @keyframes fade-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+  
+  .metric-num { font-family: 'JetBrains Mono', monospace; font-feature-settings: "tnum" 1; }
+}

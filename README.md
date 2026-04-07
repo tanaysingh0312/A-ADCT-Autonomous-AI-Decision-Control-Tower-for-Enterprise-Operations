@@ -1,0 +1,97 @@
+# Autonomous AI Decision Control Tower (A-ADCT)
+
+> **Production-Grade Autonomous Infrastructure Control System**
+> Transforms real-time infrastructure telemetry into safe, optimized, and compliant autonomous actions.
+
+## 🧠 Architecture
+
+```
+Telemetry → Anomaly Detection → Multi-Agent Reasoning → Meta-Orchestrator (CMDP+PPO) → Deterministic Guard → Execution → Feedback Loop
+```
+
+### Services
+
+| Service | Port | Purpose |
+|---------|------|---------|
+| `telemetry-service` | 8001 | OTLP-compatible telemetry ingestion, state vector S_t construction |
+| `anomaly-service` | 8002 | Isolation Forest + EWMA streaming anomaly detection |
+| `ops-agent-service` | 8003 | Graph Attention Network (GAT) for root cause analysis |
+| `risk-agent-service` | 8004 | Bayesian Belief Network for failure prediction P(f\|s,a) |
+| `cost-agent-service` | 8005 | FinOps engine (MCP, ROES, budget tracking) |
+| `critic-agent-service` | 8006 | RAG + LLM compliance validator (GDPR, SOC2) |
+| `orchestrator-service` | 8007 | CMDP + Lagrangian PPO meta-orchestrator |
+| `execution-service` | 8008 | Deterministic guard + Kubernetes executor |
+| `audit-service` | 8009 | Immutable decision audit trail with integrity hashing |
+
+## 🚀 Quick Start
+
+### Prerequisites
+- Python 3.10+
+- Docker & Docker Compose (for full deployment)
+
+### Run End-to-End Demo (No External Dependencies)
+
+```bash
+cd aadct
+pip install -e ".[dev]"
+python tests/test_e2e_pipeline.py
+```
+
+### Run Unit Tests
+
+```bash
+cd aadct
+python -m pytest tests/test_unit.py -v
+```
+
+### Docker Compose (Full Stack)
+
+```bash
+cd aadct
+docker-compose up -d
+```
+
+This starts all 9 services + Redis + Prometheus + Grafana.
+
+### Kubernetes Deployment
+
+```bash
+kubectl apply -f deploy/namespace.yaml
+kubectl apply -f deploy/configmap.yaml
+kubectl apply -f deploy/services/all-services.yaml
+```
+
+## 🏋️ Training
+
+### Generate Training Data
+```bash
+python training/simulate_traces.py
+```
+
+### Train PPO Policy
+```bash
+python training/train_ppo.py
+```
+
+## 🔒 Safety Guarantees
+
+1. **No LLM Execution**: The Critic Agent's LLM is read-only advisory. It NEVER triggers actions.
+2. **Deterministic Guard**: All actions pass through hard constraint checks (budget, compliance, risk, rate limits).
+3. **Full Audit Trail**: Every decision is recorded with cryptographic chain hashing.
+4. **Graceful Degradation**: Each component has heuristic fallbacks when ML models are unavailable.
+
+## ⚙️ Configuration
+
+All services are configured via environment variables. See `shared/config.py` for the full list.
+
+Key variables:
+- `AADCT_BROKER_TYPE`: `redis` or `kafka`
+- `LLM_PROVIDER`: `ollama`, `openai`, or `none`
+- `DRY_RUN_MODE`: `true` for safe testing without K8s execution
+- `K8S_IN_CLUSTER`: `true` when deployed inside K8s
+
+## 📊 Monitoring
+
+- **Prometheus**: http://localhost:9090
+- **Grafana**: http://localhost:3000 (admin / aadct-admin)
+- **Audit API**: http://localhost:8009/v1/audit/stats
