@@ -65,6 +65,10 @@ kubectl apply -f deploy/configmap.yaml
 kubectl apply -f deploy/services/all-services.yaml
 ```
 
+<img width="1883" height="902" alt="image" src="https://github.com/user-attachments/assets/bab26149-8614-4600-bfda-b0af0c23440e" />
+<img width="1917" height="891" alt="image" src="https://github.com/user-attachments/assets/cab7ffa1-641f-42a9-8549-5e8ab36bf119" />
+
+
 ## 🏋️ Training
 
 ### Generate Training Data
