@@ -24,7 +24,10 @@ Telemetry → Anomaly Detection → Multi-Agent Reasoning → Meta-Orchestrator 
 | `audit-service` | 8009 | Immutable decision audit trail with integrity hashing |
 
 ## 🚀 Quick Start
+<img width="1895" height="909" alt="image" src="https://github.com/user-attachments/assets/453c03ff-84cd-415f-ba69-be1d55988c0b" />
+<img width="1896" height="912" alt="image" src="https://github.com/user-attachments/assets/14ed236a-ae94-4a0d-b748-1800ca204002" />
 <img width="1898" height="915" alt="image" src="https://github.com/user-attachments/assets/f231548c-4fb3-4eb1-b8b1-861a4cb84e80" />
+<img width="1898" height="916" alt="image" src="https://github.com/user-attachments/assets/e70f7589-0dba-49eb-b0b5-1a6b38716c6e" />
 
 ### Prerequisites
 - Python 3.10+
