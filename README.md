@@ -103,3 +103,12 @@ Key variables:
 - **Prometheus**: http://localhost:9090
 - **Grafana**: http://localhost:3000 (admin / aadct-admin)
 - **Audit API**: http://localhost:8009/v1/audit/stats
+
+## 👤 Author
+
+**Tanay Singh**  
+B.Tech Computer Science (AI/ML Specialization)  
+Sir Padampat Singhania University, Udaipur
+
+[![GitHub](https://img.shields.io/badge/GitHub-tanaysingh0312-181717?style=flat&logo=github)](https://github.com/tanaysingh0312)
+[![LinkedIn](https://img.shields.io/badge/LinkedIn-stanay657-0A66C2?style=flat&logo=linkedin)](https://linkedin.com/in/stanay657)
