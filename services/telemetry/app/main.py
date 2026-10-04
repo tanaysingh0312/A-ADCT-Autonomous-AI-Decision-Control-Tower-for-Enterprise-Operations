@@ -11,6 +11,8 @@ import logging
 import time
 from contextlib import asynccontextmanager
 
+from typing import Optional
+from pydantic import BaseModel
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -19,7 +21,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..',
 
 from shared.config import TelemetryServiceConfig
 from shared.schemas import (
-    HealthResponse, LogBatch, MetricsBatch, StateVector, TraceBatch, BusinessMetricsBatch
+    HealthResponse, LogBatch, MetricsBatch, StateVector, TraceBatch, BusinessMetricsBatch, ServiceMetrics
 )
 from shared.kafka_client import create_broker, Topics
 from shared.redis_client import RedisCache
@@ -181,6 +183,92 @@ async def get_state_vector():
     except Exception as e:
         logger.error(f"State vector construction failed: {e}")
         raise HTTPException(status_code=500, detail=str(e))
+
+
+class AnomalyInjectionRequest(BaseModel):
+    scenario: str = "cpu_saturation"  # cpu_saturation, memory_leak, error_surge, cascade_failure, db_bottleneck
+    target_service: Optional[str] = "order-service"
+    duration_seconds: int = 45
+
+
+@app.post("/v1/telemetry/inject-anomaly")
+async def inject_anomaly(req: AnomalyInjectionRequest):
+    """Interactively inject an infrastructure anomaly for demonstration and testing."""
+    svc = req.target_service or "order-service"
+    sc = req.scenario.lower()
+
+    cpu = 95.0
+    mem = 85.0
+    err = 15.0
+    lat = 1800.0
+    rps = 3500.0
+
+    if "cpu" in sc:
+        cpu, lat, err = 98.5, 2500.0, 8.0
+    elif "memory" in sc or "leak" in sc:
+        mem, err, lat = 99.2, 25.0, 1200.0
+    elif "error" in sc:
+        err, cpu, lat = 45.0, 80.0, 2200.0
+    elif "cascade" in sc:
+        err, lat, cpu = 40.0, 3800.0, 92.0
+    elif "db" in sc or "proxy" in sc:
+        svc = "db-proxy"
+        cpu, lat, sat = 96.0, 4500.0, 98.0
+
+    anomaly_metric = ServiceMetrics(
+        service_name=svc,
+        cpu_usage=float(cpu),
+        memory_usage=float(mem),
+        latency_p50=float(lat * 0.3),
+        latency_p95=float(lat * 0.7),
+        latency_p99=float(lat),
+        error_rate=float(err),
+        request_rate=float(rps),
+        saturation=float(min(100.0, cpu * 0.7 + mem * 0.3)),
+        pod_count=2,
+    )
+
+    batch = MetricsBatch(
+        source="interactive-injector",
+        metrics=[anomaly_metric],
+    )
+    await ingestion.ingest_metrics(batch)
+    await broker.publish(Topics.TELEMETRY_RAW, {
+        "type": "anomaly_injection",
+        "scenario": sc,
+        "target": svc,
+    })
+    logger.info(f"Injected anomaly '{sc}' into {svc}")
+    return {"status": "injected", "service": svc, "scenario": sc, "metrics": anomaly_metric.model_dump()}
+
+
+@app.post("/v1/telemetry/reset")
+async def reset_telemetry():
+    """Reset all monitored services back to nominal baseline health."""
+    baseline_services = [
+        "api-gateway", "auth-service", "user-service", "order-service",
+        "payment-service", "inventory-service", "cache-service", "db-proxy"
+    ]
+    metrics_list = []
+    for name in baseline_services:
+        m = ServiceMetrics(
+            service_name=name,
+            cpu_usage=25.0,
+            memory_usage=35.0,
+            latency_p50=15.0,
+            latency_p95=40.0,
+            latency_p99=75.0,
+            error_rate=0.2,
+            request_rate=2000.0,
+            saturation=28.0,
+            pod_count=2,
+        )
+        metrics_list.append(m)
+
+    batch = MetricsBatch(source="telemetry-reset", metrics=metrics_list)
+    await ingestion.ingest_metrics(batch)
+    logger.info("Reset all services to nominal baselines")
+    return {"status": "reset", "services_reset": len(baseline_services)}
 
 
 @app.get("/v1/telemetry/services")

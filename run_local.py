@@ -1,14 +1,14 @@
 """
 A-ADCT Local Development Runner
 Starts all 9 microservices on localhost using subprocesses.
-No Docker, Redis, or Kafka required - uses in-memory broker.
+Automatically clears stale ports and manages process lifecycles.
 """
 
 import os
 import sys
 import subprocess
 import time
-import signal
+import socket
 
 ROOT = os.path.abspath(os.path.dirname(__file__))
 
@@ -20,9 +20,8 @@ ENV.update({
     "AADCT_ENV": "development",
     "LOG_LEVEL": "INFO",
     "REDIS_URL": "redis://localhost:6379",
-    "LLM_PROVIDER": "ollama",
-    "LLM_MODEL": "qwen3",
-    "DRY_RUN_MODE": "false",
+    "LLM_PROVIDER": "none",
+    "DRY_RUN_MODE": "true",
     "K8S_IN_CLUSTER": "false",
 })
 
@@ -39,33 +38,58 @@ SERVICES = [
 ]
 
 
+def free_port(port: int):
+    """Ensure port is available on Windows."""
+    if os.name == "nt":
+        try:
+            cmd = f'powershell -Command "Get-NetTCPConnection -LocalPort {port} -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique"'
+            out = subprocess.check_output(cmd, shell=True, text=True).strip()
+            if out:
+                for pid_str in out.splitlines():
+                    pid = int(pid_str.strip())
+                    if pid > 4 and pid != os.getpid():
+                        subprocess.run(f"taskkill /F /PID {pid}", shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception:
+            pass
+
+
 def main():
-    print("=" * 60)
-    print("  A-ADCT Local Development Runner")
-    print("  Starting 9 microservices...")
-    print("=" * 60)
+    print("=" * 65)
+    print("  A-ADCT Local Microservice Cluster Runner")
+    print("  Initializing 9 microservices on localhost...")
+    print("=" * 65)
 
     processes = []
     python_exe = sys.executable
+
+    # Free ports first
+    for _, _, port in SERVICES:
+        free_port(port)
+
+    time.sleep(1)
+
+    os.makedirs(os.path.join(ROOT, "logs"), exist_ok=True)
 
     for name, module_path, port in SERVICES:
         env = ENV.copy()
         env["AADCT_SERVICE_NAME"] = name
         env["AADCT_PORT"] = str(port)
 
+        log_file = open(os.path.join(ROOT, "logs", f"{name}.log"), "w", encoding="utf-8")
+
         p = subprocess.Popen(
             [python_exe, "-m", module_path],
             env=env,
             cwd=ROOT,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            stdout=log_file,
+            stderr=subprocess.STDOUT,
         )
-        processes.append((name, port, p))
-        print(f"  [+] {name:25s} -> http://localhost:{port}  (pid={p.pid})")
+        processes.append((name, port, p, log_file))
+        print(f"  [+] {name:24s} -> http://localhost:{port}  (pid={p.pid})")
 
-    print("=" * 60)
+    print("=" * 65)
     print()
-    print("  Endpoints (Swagger UI):")
+    print("  Interactive Swagger Endpoints:")
     print("    Telemetry:     http://localhost:8001/docs")
     print("    Anomaly:       http://localhost:8002/docs")
     print("    Ops Agent:     http://localhost:8003/docs")
@@ -77,55 +101,55 @@ def main():
     print("    Audit:         http://localhost:8009/docs")
     print()
 
-    # Wait for services to start
-    print("  Waiting for services to start...")
-    time.sleep(5)
+    print("  Waiting for services to initialize...")
+    time.sleep(4)
 
     # Health check
     try:
         import httpx
         healthy = 0
-        for name, port, p in processes:
+        for name, port, p, log_file in processes:
             if p.poll() is not None:
                 print(f"  [DEAD] {name} exited with code {p.returncode}")
                 continue
             try:
-                r = httpx.get(f"http://localhost:{port}/health", timeout=3)
+                r = httpx.get(f"http://localhost:{port}/health", timeout=3.0)
                 if r.status_code == 200:
                     healthy += 1
                     data = r.json()
-                    print(f"  [ OK ] {name} v{data.get('version', '?')}")
+                    print(f"  [ OK ] {name:24s} v{data.get('version', '?')} (status: healthy)")
                 else:
-                    print(f"  [FAIL] {name} returned {r.status_code}")
+                    print(f"  [FAIL] {name:24s} returned status {r.status_code}")
             except Exception as e:
-                print(f"  [WAIT] {name} not ready yet ({type(e).__name__})")
+                print(f"  [WAIT] {name:24s} not ready yet ({type(e).__name__})")
 
-        print(f"\n  {healthy}/{len(SERVICES)} services healthy")
+        print(f"\n  >> {healthy}/{len(SERVICES)} services healthy and online <<")
     except ImportError:
-        print("  (install httpx for health checks)")
+        pass
 
     print()
     print("  Press Ctrl+C to stop all services")
-    print("=" * 60)
+    print("=" * 65)
 
-    # Keep alive
+    # Keep alive loop
     try:
         while True:
             time.sleep(2)
-            dead = [(n, p) for n, _, p in processes if p.poll() is not None]
+            dead = [(n, p) for n, _, p, _ in processes if p.poll() is not None]
             if dead:
                 for n, p in dead:
-                    print(f"  [!!] {n} exited (code={p.returncode})")
-                processes = [(n, port, p) for n, port, p in processes if p.poll() is None]
+                    print(f"  [!!] {n} stopped (exit code={p.returncode})")
+                processes = [(n, port, p, f) for n, port, p, f in processes if p.poll() is None]
                 if not processes:
-                    print("  All services have exited.")
+                    print("  All services have stopped.")
                     break
     except KeyboardInterrupt:
-        print("\n  Shutting down all services...")
-        for name, port, p in processes:
+        print("\n  Gracefully shutting down all services...")
+        for name, port, p, log_file in processes:
             p.terminate()
+            log_file.close()
         time.sleep(1)
-        for name, port, p in processes:
+        for name, port, p, _ in processes:
             if p.poll() is None:
                 p.kill()
         print("  All services stopped.")

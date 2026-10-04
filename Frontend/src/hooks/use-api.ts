@@ -68,11 +68,52 @@ export const useExecuteAction = () =>
       executionApi.post("/v1/execute/action", data).then((r) => r.data),
   });
 
+export const useHumanAction = () =>
+  useMutation({
+    mutationFn: (data: { decision: any; action_type: "approve" | "reject" | "override"; reason?: string }) =>
+      executionApi.post("/v1/execute/human-action", data).then((r) => r.data),
+  });
+
 // Audit
-export const useAuditLogs = (interval = 5000) =>
+export const useAuditLogs = (interval = 2500, filters?: { service?: string; status?: string }) =>
   useQuery({
-    queryKey: ["audit-logs"],
-    queryFn: () => auditApi.get("/v1/audit/query").then((r) => r.data),
+    queryKey: ["audit-logs", filters],
+    queryFn: () => {
+      const params = new URLSearchParams();
+      if (filters?.service && filters.service !== "all") params.set("service", filters.service);
+      if (filters?.status && filters.status !== "all") params.set("status", filters.status);
+      const q = params.toString();
+      return auditApi.get(`/v1/audit/query${q ? `?${q}` : ""}`).then((r) => r.data);
+    },
     refetchInterval: interval,
     retry: 1,
+  });
+
+export const useAuditStats = () =>
+  useQuery({
+    queryKey: ["audit-stats"],
+    queryFn: () => auditApi.get("/v1/audit/stats").then((r) => r.data),
+    refetchInterval: 4000,
+    retry: 1,
+  });
+
+export const useAuditVerify = () =>
+  useQuery({
+    queryKey: ["audit-verify"],
+    queryFn: () => auditApi.get("/v1/audit/verify").then((r) => r.data),
+    refetchInterval: 8000,
+    retry: 1,
+  });
+
+// Interactive Demo Simulation
+export const useInjectAnomaly = () =>
+  useMutation({
+    mutationFn: (data: { scenario: string; target_service?: string }) =>
+      telemetryApi.post("/v1/telemetry/inject-anomaly", data).then((r) => r.data),
+  });
+
+export const useResetTelemetry = () =>
+  useMutation({
+    mutationFn: () =>
+      telemetryApi.post("/v1/telemetry/reset").then((r) => r.data),
   });

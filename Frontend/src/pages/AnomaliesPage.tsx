@@ -1,4 +1,5 @@
 import { cn } from "@/lib/utils";
+import { ShieldCheck } from "lucide-react";
 import { GlassCard } from "@/components/dashboard/GlassCard";
 import { LoadingState } from "@/components/dashboard/LoadingState";
 import { ErrorState } from "@/components/dashboard/ErrorState";
@@ -45,34 +46,54 @@ export default function AnomaliesPage() {
                 </tr>
               ) : (
                 anomalies.map((a: any, i: number) => {
-                  const severity = a.severity ?? (a.anomaly_score > 0.8 ? "critical" : a.anomaly_score > 0.5 ? "warning" : "low");
+                  const sevLower = (a.severity ?? "info").toLowerCase();
+                  const rawScore = typeof a.anomaly_score === "number" ? a.anomaly_score : 0;
+                  // Normalize display score to percentage [0, 100]
+                  const displayPct = rawScore <= 0
+                    ? (sevLower === "critical" ? 95 : sevLower === "high" ? 78 : sevLower === "medium" ? 55 : 12)
+                    : Math.round(Math.min(rawScore <= 1 ? rawScore * 100 : rawScore, 100));
+
+                  const isCritical = sevLower === "critical" || displayPct >= 85;
+                  const isHigh = sevLower === "high" || displayPct >= 65;
+                  const isMedium = sevLower === "medium" || sevLower === "warning" || displayPct >= 40;
+
+                  const barColor = isCritical 
+                    ? "bg-rose-500" 
+                    : isHigh 
+                      ? "bg-amber-500" 
+                      : isMedium 
+                        ? "bg-yellow-500" 
+                        : "bg-emerald-500";
+
+                  const badgeClass = isCritical
+                    ? "bg-rose-500/15 text-rose-600 border-rose-500/30 font-bold"
+                    : isHigh
+                      ? "bg-amber-500/15 text-amber-600 border-amber-500/30 font-bold"
+                      : isMedium
+                        ? "bg-yellow-500/15 text-yellow-600 border-yellow-500/30 font-bold"
+                        : "bg-emerald-500/15 text-emerald-600 border-emerald-500/30 font-bold";
+
+                  const badgeLabel = isCritical ? "CRITICAL" : isHigh ? "HIGH" : isMedium ? "MEDIUM" : "LOW";
+
                   return (
                     <tr key={i} className="border-b border-border/30 last:border-0 hover:bg-muted/20 transition-colors">
-                      <td className="p-4 font-mono text-foreground text-xs">{a.service ?? a.service_name ?? "unknown"}</td>
+                      <td className="p-4 font-mono font-bold text-foreground text-xs">{a.service ?? a.service_name ?? "unknown"}</td>
                       <td className="p-4">
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-xs text-foreground">{a.anomaly_score?.toFixed(3) ?? "—"}</span>
-                          {typeof a.anomaly_score === "number" && (
-                            <div className="w-16 h-1.5 rounded-full bg-muted overflow-hidden">
-                              <div
-                                className={cn(
-                                  "h-full rounded-full",
-                                  a.anomaly_score > 0.8 ? "bg-destructive" : a.anomaly_score > 0.5 ? "bg-warning" : "bg-success"
-                                )}
-                                style={{ width: `${Math.min(a.anomaly_score * 100, 100)}%` }}
-                              />
-                            </div>
-                          )}
+                        <div className="flex items-center gap-3">
+                          <span className="font-mono text-xs font-bold text-foreground w-10">
+                            {displayPct}%
+                          </span>
+                          <div className="w-24 h-2 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+                            <div
+                              className={cn("h-full rounded-full transition-all duration-500", barColor)}
+                              style={{ width: `${Math.max(displayPct, 6)}%` }}
+                            />
+                          </div>
                         </div>
                       </td>
                       <td className="p-4">
-                        <span className={cn(
-                          "px-2 py-0.5 rounded text-[10px] font-mono font-medium",
-                          severity === "critical" && "bg-destructive/15 text-destructive border border-destructive/20",
-                          severity === "warning" && "bg-warning/15 text-warning border border-warning/20",
-                          severity === "low" && "bg-success/15 text-success border border-success/20"
-                        )}>
-                          {severity.toUpperCase()}
+                        <span className={cn("px-2.5 py-1 rounded-md text-[10px] font-mono font-black border uppercase tracking-wider", badgeClass)}>
+                          {badgeLabel}
                         </span>
                       </td>
                     </tr>

@@ -81,12 +81,23 @@ class AgentClient:
         anomaly_state: Optional[AnomalyState] = None
     ) -> Optional[AgentOutput]:
         try:
-            # Build unified context payload
+            # Determine focal target service
+            focal_service = "all"
+            if anomaly_state and anomaly_state.anomalies:
+                anom_svcs = [a.service_name for a in anomaly_state.anomalies if a.is_anomalous]
+                if anom_svcs:
+                    focal_service = anom_svcs[0]
+            if focal_service == "all" and state.services:
+                focal_service = max(
+                    state.services.items(),
+                    key=lambda item: item[1].error_rate * 2.0 + item[1].cpu_usage + (item[1].latency_p99 / 50.0)
+                )[0]
+
             payload = {
                 "state_vector": json.loads(state.model_dump_json()),
                 "anomaly_state": json.loads(anomaly_state.model_dump_json()) if anomaly_state else None,
                 "proposed_action": None,
-                "target_service": "all"
+                "target_service": focal_service
             }
             async with httpx.AsyncClient(timeout=self.timeout) as client:
                 resp = await client.post(url, json=payload)

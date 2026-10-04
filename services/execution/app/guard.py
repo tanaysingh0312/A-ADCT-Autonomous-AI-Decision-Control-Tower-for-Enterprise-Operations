@@ -110,23 +110,19 @@ class DeterministicGuard:
 
         # ─── Final Verdict ─────────────────────────────────────────
         all_passed = all(checks_passed.values())
-        healing_actions = {ActionType.SCALE, ActionType.RESTART, ActionType.ROLLBACK}
-        is_healing = decision.action in healing_actions
 
         if all_passed:
             verdict = GuardVerdict.APPROVE
-            # Record this action for rate limiting
             self._record_action(decision)
-        elif is_healing and risk_score < 0.9:
-            # Bypass constraints for healing/corrective actions
-            verdict = GuardVerdict.APPROVE
-            self._record_action(decision)
-            logger.info(f"Guard: Self-Healing Bypass for {decision.action.value} on {decision.target_service}")
-        elif risk_score > 0.95:
+        elif not checks_passed.get("compliance", True) or not checks_passed.get("budget", True) or not checks_passed.get("constraints", True):
+            verdict = GuardVerdict.REJECT
+        elif risk_score > self.max_risk_threshold or not checks_passed.get("risk", True):
+            verdict = GuardVerdict.REJECT
+        elif not checks_passed.get("validity", True):
             verdict = GuardVerdict.REJECT
         else:
-            # Borderline cases can be escalated
-            verdict = GuardVerdict.ESCALATE if risk_score < 0.9 else GuardVerdict.REJECT
+            # Borderline or rate-limited cases can be escalated
+            verdict = GuardVerdict.ESCALATE
 
         result = GuardCheckResult(
             decision_id=decision.decision_id,

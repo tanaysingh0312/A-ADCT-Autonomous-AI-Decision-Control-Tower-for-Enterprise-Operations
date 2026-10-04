@@ -1,8 +1,13 @@
 import axios, { AxiosInstance } from "axios";
 
 function createClient(port: number): AxiosInstance {
+  const isCustomHost = typeof window !== "undefined" && 
+    window.location.hostname !== "localhost" && 
+    window.location.hostname !== "127.0.0.1";
+  // In cloud deployments or remote domains, use Nginx reverse proxy (relative root); locally use direct port
+  const baseURL = isCustomHost ? "" : `http://${typeof window !== "undefined" ? window.location.hostname : "127.0.0.1"}:${port}`;
   const client = axios.create({
-    baseURL: `http://127.0.0.1:${port}`,
+    baseURL,
     timeout: 90000,
     headers: { "Content-Type": "application/json" },
   });

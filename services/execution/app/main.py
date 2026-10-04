@@ -12,6 +12,9 @@ from typing import Optional
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+import httpx
+import json
+import uuid
 from pydantic import BaseModel
 
 import sys, os
@@ -21,7 +24,7 @@ from shared.config import ExecutionServiceConfig
 from shared.schemas import (
     ActionType, ExecutionRequest, ExecutionResult,
     GuardCheckResult, GuardVerdict, HealthResponse,
-    OrchestratorDecision
+    OrchestratorDecision, DecisionRecord, DecisionStatus
 )
 from shared.kafka_client import create_broker, Topics
 from shared.redis_client import RedisCache
@@ -101,18 +104,67 @@ app = FastAPI(
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 
-async def process_decision(decision: OrchestratorDecision) -> ExecutionResult:
-    """Full pipeline: Guard check → Execute → Audit."""
+AUDIT_SERVICE_URL = os.environ.get("AUDIT_SERVICE_URL", "http://localhost:8009/v1/audit/log")
+
+
+async def forward_to_audit(record: DecisionRecord):
+    """Directly log execution events to the Audit Service."""
+    try:
+        async with httpx.AsyncClient(timeout=3.0) as client:
+            await client.post(AUDIT_SERVICE_URL, json=json.loads(record.model_dump_json()))
+    except Exception as e:
+        logger.debug(f"Direct audit forward failed: {e}")
+
+
+async def process_decision(
+    decision: OrchestratorDecision, 
+    is_human: bool = False, 
+    is_override: bool = False
+) -> ExecutionResult:
+    """Full pipeline: Guard check → Execute → Audit Ledger."""
+    cycle_start = time.time()
+
+    # Manual Override Case
+    if is_override:
+        logger.warning(f"MANUAL OVERRIDE: Executing {decision.action.value} on {decision.target_service} bypassing guard.")
+        result = await executor.execute(
+            action=decision.action,
+            target_service=decision.target_service,
+            parameters={},
+            decision_id=decision.decision_id,
+        )
+        duration_ms = (time.time() - cycle_start) * 1000
+        record = DecisionRecord(
+            record_id=str(uuid.uuid4()),
+            orchestrator_decision=decision,
+            execution_result=result,
+            status=DecisionStatus.OVERRIDDEN,
+            total_pipeline_duration_ms=duration_ms,
+            error="Manual operator override: Guard bypassed by operator",
+        )
+        await forward_to_audit(record)
+        return result
+
     # 1. Guard Check
     guard_result = guard.check(decision)
 
     if guard_result.verdict == GuardVerdict.REJECT:
-        # REJECTED: publish rejection
+        # REJECTED
         await broker.publish(Topics.DECISION_REJECTED, {
             "decision_id": decision.decision_id,
             "verdict": "rejected",
             "reasons": guard_result.rejection_reasons,
         })
+        duration_ms = (time.time() - cycle_start) * 1000
+        record = DecisionRecord(
+            record_id=str(uuid.uuid4()),
+            orchestrator_decision=decision,
+            guard_result=guard_result,
+            status=DecisionStatus.REJECTED,
+            total_pipeline_duration_ms=duration_ms,
+            error=f"Guard REJECTED: {', '.join(guard_result.rejection_reasons)}",
+        )
+        await forward_to_audit(record)
         return ExecutionResult(
             decision_id=decision.decision_id,
             action=decision.action,
@@ -122,15 +174,23 @@ async def process_decision(decision: OrchestratorDecision) -> ExecutionResult:
         )
 
     if guard_result.verdict == GuardVerdict.ESCALATE:
-        # ESCALATED: notify human-in-loop
+        # ESCALATED to human
         await broker.publish(Topics.DECISION_REJECTED, {
             "decision_id": decision.decision_id,
             "verdict": "escalated",
             "reasons": guard_result.rejection_reasons,
         })
-        logger.warning(
-            f"Decision {decision.decision_id} ESCALATED to human review"
+        logger.warning(f"Decision {decision.decision_id} ESCALATED to human review")
+        duration_ms = (time.time() - cycle_start) * 1000
+        record = DecisionRecord(
+            record_id=str(uuid.uuid4()),
+            orchestrator_decision=decision,
+            guard_result=guard_result,
+            status=DecisionStatus.ESCALATED,
+            total_pipeline_duration_ms=duration_ms,
+            error=f"Guard ESCALATED to human review: {', '.join(guard_result.rejection_reasons)}",
         )
+        await forward_to_audit(record)
         return ExecutionResult(
             decision_id=decision.decision_id,
             action=decision.action,
@@ -147,7 +207,23 @@ async def process_decision(decision: OrchestratorDecision) -> ExecutionResult:
         decision_id=decision.decision_id,
     )
 
-    # 3. Publish result
+    duration_ms = (time.time() - cycle_start) * 1000
+
+    # 3. Publish & Record to Audit Ledger
+    record_status = DecisionStatus.HUMAN_APPROVED if is_human else (
+        DecisionStatus.EXECUTED if result.success else DecisionStatus.FAILED
+    )
+    record = DecisionRecord(
+        record_id=str(uuid.uuid4()),
+        orchestrator_decision=decision,
+        guard_result=guard_result,
+        execution_result=result,
+        status=record_status,
+        total_pipeline_duration_ms=duration_ms,
+        error=None if result.success else result.message,
+    )
+    await forward_to_audit(record)
+
     await broker.publish(Topics.EXECUTION_RESULT, result.model_dump())
     await broker.publish(Topics.AUDIT_LOG, {
         "decision_id": decision.decision_id,
@@ -179,6 +255,40 @@ async def execute_action(decision: OrchestratorDecision):
         return await process_decision(decision)
     except Exception as e:
         logger.error(f"Execution failed: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+class HumanActionRequest(BaseModel):
+    decision: OrchestratorDecision
+    action_type: str  # "approve" | "reject" | "override"
+    reason: Optional[str] = None
+
+
+@app.post("/v1/execute/human-action", response_model=ExecutionResult)
+async def handle_human_action(req: HumanActionRequest):
+    """Handle explicit human interventions (human approval, human rejection, or manual override)."""
+    try:
+        if req.action_type == "reject":
+            record = DecisionRecord(
+                record_id=str(uuid.uuid4()),
+                orchestrator_decision=req.decision,
+                status=DecisionStatus.HUMAN_REJECTED,
+                error=req.reason or "Operator explicitly rejected the proposed action",
+            )
+            await forward_to_audit(record)
+            return ExecutionResult(
+                decision_id=req.decision.decision_id,
+                action=req.decision.action,
+                target_service=req.decision.target_service,
+                success=False,
+                message=f"Human operator REJECTED {req.decision.action.value} on {req.decision.target_service}",
+            )
+        elif req.action_type == "override":
+            return await process_decision(req.decision, is_human=True, is_override=True)
+        else:  # "approve"
+            return await process_decision(req.decision, is_human=True, is_override=False)
+    except Exception as e:
+        logger.error(f"Human action failed: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
 

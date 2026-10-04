@@ -1,0 +1,15 @@
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+checkpoints/
+checkpoint/
+training/data/
+dist/
+node_modules/
+*.log
+logs/
+*.exe
+RL2Grid/
+.DS_Store

@@ -12,7 +12,7 @@ import logging
 import time
 from collections import defaultdict
 from contextlib import asynccontextmanager
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional
 
 from fastapi import FastAPI, HTTPException, Query
@@ -36,24 +36,83 @@ broker = None
 cache = None
 
 
+AUDIT_PERSIST_FILE = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", "logs", "audit_ledger.json"))
+
+
+def _normalize_dt(dt: Optional[datetime]) -> Optional[datetime]:
+    if dt is None:
+        return None
+    if dt.tzinfo is not None:
+        return dt.astimezone(timezone.utc).replace(tzinfo=None)
+    return dt
+
+
 class AuditStore:
     """
-    In-memory audit store with integrity hashing.
-    In production, this would be backed by an immutable database.
+    Append-only audit store with SHA-256 integrity hashing and disk persistence.
     """
 
     def __init__(self, max_records: int = 100000):
         self._records: List[DecisionRecord] = []
         self._index_by_id: Dict[str, int] = {}
+        self._index_by_decision_id: Dict[str, int] = {}
         self._index_by_service: Dict[str, List[int]] = defaultdict(list)
         self._index_by_status: Dict[str, List[int]] = defaultdict(list)
         self._max_records = max_records
         self._chain_hash: str = "genesis"
+        self._load_persisted()
+
+    def _load_persisted(self):
+        """Load past audit records from disk."""
+        try:
+            if os.path.exists(AUDIT_PERSIST_FILE):
+                with open(AUDIT_PERSIST_FILE, "r", encoding="utf-8") as f:
+                    for line in f:
+                        line = line.strip()
+                        if line:
+                            data = json.loads(line)
+                            record = DecisionRecord(**data)
+                            idx = len(self._records)
+                            self._records.append(record)
+                            self._index_by_id[record.record_id] = idx
+                            if record.orchestrator_decision:
+                                svc = record.orchestrator_decision.target_service
+                                self._index_by_service[svc].append(idx)
+                                if record.orchestrator_decision.decision_id:
+                                    self._index_by_decision_id[record.orchestrator_decision.decision_id] = idx
+                            status_val = record.status.value if hasattr(record.status, "value") else str(record.status)
+                            self._index_by_status[status_val].append(idx)
+                            if record.checksum:
+                                self._chain_hash = record.checksum
+                logger.info(f"Loaded {len(self._records)} persisted audit records from disk.")
+        except Exception as e:
+            logger.warning(f"Failed loading persisted audit records: {e}")
 
     def store(self, record: DecisionRecord) -> str:
-        """Store an audit record with integrity hash."""
+        """Store an audit record with integrity hash and persist to disk."""
+        # Deduplication & enrichment if this decision cycle already has an entry
+        if record.orchestrator_decision and record.orchestrator_decision.decision_id:
+            dec_id = record.orchestrator_decision.decision_id
+            if dec_id in self._index_by_decision_id:
+                existing_idx = self._index_by_decision_id[dec_id]
+                existing = self._records[existing_idx]
+                # If existing is already recorded, enrich missing fields
+                if record.execution_result and not existing.execution_result:
+                    existing.execution_result = record.execution_result
+                if record.guard_result and not existing.guard_result:
+                    existing.guard_result = record.guard_result
+                if record.state_vector and not existing.state_vector:
+                    existing.state_vector = record.state_vector
+                if record.anomaly_state and not existing.anomaly_state:
+                    existing.anomaly_state = record.anomaly_state
+                if record.agent_outputs and not existing.agent_outputs:
+                    existing.agent_outputs = record.agent_outputs
+                if record.status and existing.status in (DecisionStatus.PENDING, "pending"):
+                    existing.status = record.status
+                return existing.record_id
+
         # Compute chain hash (append-only integrity)
-        record_data = record.model_dump_json()
+        record_data = record.model_dump_json(exclude={"checksum"})
         chain_input = f"{self._chain_hash}:{record_data}"
         record.checksum = hashlib.sha256(chain_input.encode()).hexdigest()
         self._chain_hash = record.checksum
@@ -62,6 +121,8 @@ class AuditStore:
         idx = len(self._records)
         self._records.append(record)
         self._index_by_id[record.record_id] = idx
+        if record.orchestrator_decision and record.orchestrator_decision.decision_id:
+            self._index_by_decision_id[record.orchestrator_decision.decision_id] = idx
 
         # Index by service
         if record.orchestrator_decision:
@@ -69,7 +130,16 @@ class AuditStore:
             self._index_by_service[svc].append(idx)
 
         # Index by status
-        self._index_by_status[record.status.value].append(idx)
+        status_val = record.status.value if hasattr(record.status, "value") else str(record.status)
+        self._index_by_status[status_val].append(idx)
+
+        # Persist append-only
+        try:
+            os.makedirs(os.path.dirname(AUDIT_PERSIST_FILE), exist_ok=True)
+            with open(AUDIT_PERSIST_FILE, "a", encoding="utf-8") as f:
+                f.write(record.model_dump_json() + "\n")
+        except Exception as e:
+            logger.error(f"Failed to persist audit record: {e}")
 
         # Eviction
         if len(self._records) > self._max_records:
@@ -86,21 +156,24 @@ class AuditStore:
         limit: int = 100,
     ) -> List[DecisionRecord]:
         """Query audit records with filters."""
+        candidates = self._records
+
+        if service:
+            candidates = [r for r in candidates if r.orchestrator_decision and r.orchestrator_decision.target_service == service]
+        if status:
+            status_lower = status.lower()
+            candidates = [r for r in candidates if (r.status.value if hasattr(r.status, "value") else str(r.status)).lower() == status_lower]
+
+        norm_start = _normalize_dt(start_time)
+        norm_end = _normalize_dt(end_time)
+
         results = []
-
-        # Determine candidate indices
-        if service and service in self._index_by_service:
-            candidates = [self._records[i] for i in self._index_by_service[service]]
-        elif status and status in self._index_by_status:
-            candidates = [self._records[i] for i in self._index_by_status[status]]
-        else:
-            candidates = list(self._records)
-
         # Apply time filters
         for record in reversed(candidates):  # Most recent first
-            if start_time and record.timestamp < start_time:
+            rec_dt = _normalize_dt(record.timestamp)
+            if norm_start and rec_dt and rec_dt < norm_start:
                 continue
-            if end_time and record.timestamp > end_time:
+            if norm_end and rec_dt and rec_dt > norm_end:
                 continue
             results.append(record)
             if len(results) >= limit:
@@ -133,7 +206,7 @@ class AuditStore:
         """Verify the integrity chain of all audit records."""
         chain = "genesis"
         for record in self._records:
-            record_data = record.model_dump_json()
+            record_data = record.model_dump_json(exclude={"checksum"})
             chain_input = f"{chain}:{record_data}"
             expected = hashlib.sha256(chain_input.encode()).hexdigest()
             if record.checksum != expected:
@@ -222,11 +295,11 @@ async def log_record(record: DecisionRecord):
 async def query_records(
     service: Optional[str] = Query(None),
     status: Optional[str] = Query(None),
-    hours: int = Query(24, ge=1, le=720),
+    hours: Optional[int] = Query(None),
     limit: int = Query(100, ge=1, le=1000),
 ):
     """Query audit records with filters."""
-    start = datetime.utcnow() - timedelta(hours=hours)
+    start = datetime.utcnow() - timedelta(hours=hours) if hours else None
     records = audit_store.query(
         service=service,
         status=status,

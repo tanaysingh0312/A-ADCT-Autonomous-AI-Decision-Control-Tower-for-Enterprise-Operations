@@ -45,6 +45,10 @@ class DecisionStatus(str, Enum):
     EXECUTED = "executed"
     FAILED = "failed"
     ROLLED_BACK = "rolled_back"
+    HUMAN_APPROVED = "human_approved"
+    HUMAN_REJECTED = "human_rejected"
+    OVERRIDDEN = "overridden"
+    ESCALATED = "escalated"
 
 
 # ─── Telemetry Models ──────────────────────────────────────────────────────

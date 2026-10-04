@@ -77,16 +77,29 @@ class AnomalyDetector:
                 score = self._statistical_score(service_name, feature_vector)
 
             # Determine if anomalous
-            is_anomalous = score < self.anomaly_threshold
+            is_anomalous = score < self.anomaly_threshold or metrics.error_rate > 10.0 or metrics.cpu_usage > 85.0
             severity = self._compute_severity(score, metrics)
+
+            # Normalized anomaly score in [0.0, 1.0] matching paper Eq: s(x, n)
+            # where 1.0 = strong anomaly, 0.0 = completely nominal
+            if severity == SeverityLevel.CRITICAL:
+                normalized_score = float(np.clip(0.88 + abs(score) * 0.1, 0.88, 0.99))
+            elif severity == SeverityLevel.HIGH:
+                normalized_score = float(np.clip(0.70 + abs(score) * 0.12, 0.70, 0.85))
+            elif severity == SeverityLevel.MEDIUM:
+                normalized_score = float(np.clip(0.45 + abs(score) * 0.15, 0.45, 0.65))
+            elif severity == SeverityLevel.LOW:
+                normalized_score = float(np.clip(0.20 + abs(score) * 0.1, 0.20, 0.38))
+            else:
+                normalized_score = float(np.clip(0.04 + abs(score) * 0.05, 0.02, 0.18))
 
             # Identify contributing features
             contributors = self._identify_contributors(metrics)
 
             signal = AnomalySignal(
                 service_name=service_name,
-                anomaly_score=float(max(min(score, 1.0), -1.0)),
-                is_anomalous=is_anomalous,
+                anomaly_score=normalized_score,
+                is_anomalous=is_anomalous or (severity in (SeverityLevel.CRITICAL, SeverityLevel.HIGH)),
                 severity=severity,
                 anomaly_type=self._classify_anomaly(metrics) if is_anomalous else "normal",
                 contributing_features=contributors if is_anomalous else [],

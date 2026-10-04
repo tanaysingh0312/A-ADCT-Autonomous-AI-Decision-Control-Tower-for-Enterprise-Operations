@@ -6,7 +6,10 @@ import {
 import { Button } from "@/components/ui/button";
 import { GlassCard } from "@/components/dashboard/GlassCard";
 import { ErrorState } from "@/components/dashboard/ErrorState";
-import { useExecuteAction, useOrchestrateDecide, useTelemetry, useAuditLogs, useAnomalyStatus } from "@/hooks/use-api";
+import {
+  useExecuteAction, useHumanAction, useOrchestrateDecide, useTelemetry, useAuditLogs, useAnomalyStatus,
+  useInjectAnomaly, useResetTelemetry
+} from "@/hooks/use-api";
 import { useDashboardStore } from "@/store/dashboard";
 import {
   Dialog,
@@ -20,17 +23,34 @@ import {
 export default function ExecutionPage() {
   const decide = useOrchestrateDecide();
   const execute = useExecuteAction();
+  const humanAction = useHumanAction();
   const telemetry = useTelemetry(0);
-  const audit = useAuditLogs(4000);
-  const anomaly = useAnomalyStatus(4000);
+  const audit = useAuditLogs(2500);
+  const anomaly = useAnomalyStatus(3000);
   const { lastDecision, setLastDecision, lastExecution, setLastExecution } = useDashboardStore();
   const [approved, setApproved] = useState<boolean | null>(null);
   const [showOverrideModal, setShowOverrideModal] = useState(false);
+  const injectAnomaly = useInjectAnomaly();
+  const resetTelemetry = useResetTelemetry();
+  const [activeScenario, setActiveScenario] = useState<string | null>(null);
+
+  const handleInject = (scenario: string, target_service: string) => {
+    setActiveScenario(scenario);
+    injectAnomaly.mutate({ scenario, target_service }, {
+      onSuccess: () => {
+        setTimeout(() => setActiveScenario(null), 8000);
+      }
+    });
+  };
+
+  const handleReset = () => {
+    setActiveScenario(null);
+    resetTelemetry.mutate();
+  };
 
   const auditLogs = Array.isArray(audit.data)
     ? audit.data
     : audit.data?.records ?? audit.data?.logs ?? audit.data?.entries ?? [];
-  const autonomousActions = auditLogs.filter((log: any) => log.status === "executed").slice(0, 6);
   const anomalyCount = anomaly.data?.anomaly_count ?? anomaly.data?.active_anomalies ?? 0;
 
   const handleDecide = () => {
@@ -42,12 +62,29 @@ export default function ExecutionPage() {
 
   const handleExecute = () => {
     if (!lastDecision) return;
-    execute.mutate(lastDecision, { onSuccess: (data) => setLastExecution(data) });
+    humanAction.mutate(
+      { decision: lastDecision, action_type: "approve" },
+      { onSuccess: (data) => setLastExecution(data) }
+    );
+  };
+
+  const handleReject = () => {
+    if (!lastDecision) return;
+    setApproved(false);
+    humanAction.mutate(
+      { decision: lastDecision, action_type: "reject", reason: "Operator rejected proposed action in review gate" },
+      { onSuccess: (data) => setLastExecution(data) }
+    );
   };
 
   const handleManualOverride = () => {
+    if (!lastDecision) return;
     setShowOverrideModal(false);
     setApproved(true);
+    humanAction.mutate(
+      { decision: lastDecision, action_type: "override", reason: "Operator manual override: Guard bypassed" },
+      { onSuccess: (data) => setLastExecution(data) }
+    );
   };
 
   return (
@@ -112,6 +149,86 @@ export default function ExecutionPage() {
         {/* Left: 3-Step Manual Control */}
         <div className="lg:col-span-3 space-y-5">
 
+          {/* INTERACTIVE INCIDENT SIMULATOR (Live Demo Panel) */}
+          <GlassCard className="p-5 border-primary/30 bg-primary/5 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="p-2 bg-destructive/15 rounded-xl border border-destructive/25 text-destructive">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-black uppercase tracking-tight text-foreground flex items-center gap-2">
+                    Live Chaos Simulator &amp; Self-Healing Control
+                    {activeScenario && (
+                      <span className="text-[10px] bg-destructive/20 text-destructive px-2 py-0.5 rounded-full font-mono font-bold animate-pulse">
+                        {activeScenario.toUpperCase()} ACTIVE
+                      </span>
+                    )}
+                  </h3>
+                  <p className="text-[11px] text-muted-foreground font-medium">
+                    Inject production failure anomalies to test multi-agent reasoning, deterministic guardrails, and autonomous self-healing.
+                  </p>
+                </div>
+              </div>
+              <Button
+                onClick={handleReset}
+                disabled={resetTelemetry.isPending}
+                size="sm"
+                variant="outline"
+                className="text-xs font-mono border-success/30 text-success hover:bg-success/10"
+              >
+                {resetTelemetry.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin mr-1" /> : <CheckCircle className="h-3.5 w-3.5 mr-1" />}
+                Reset to Nominal
+              </Button>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
+              <Button
+                onClick={() => handleInject("cpu_saturation", "order-service")}
+                disabled={injectAnomaly.isPending}
+                size="sm"
+                variant="outline"
+                className="text-xs font-mono font-bold flex items-center justify-start gap-2 bg-slate-900 text-white hover:bg-slate-800 border-slate-700 hover:border-red-500/50 py-2.5 px-3 rounded-xl shadow-sm transition-all"
+              >
+                <div className="w-2.5 h-2.5 rounded-full bg-red-500 animate-ping" />
+                <span className="truncate">CPU Saturation (order)</span>
+              </Button>
+
+              <Button
+                onClick={() => handleInject("memory_leak", "user-service")}
+                disabled={injectAnomaly.isPending}
+                size="sm"
+                variant="outline"
+                className="text-xs font-mono font-bold flex items-center justify-start gap-2 bg-slate-900 text-white hover:bg-slate-800 border-slate-700 hover:border-amber-500/50 py-2.5 px-3 rounded-xl shadow-sm transition-all"
+              >
+                <div className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-ping" />
+                <span className="truncate">Memory Leak (user)</span>
+              </Button>
+
+              <Button
+                onClick={() => handleInject("cascade_failure", "payment-service")}
+                disabled={injectAnomaly.isPending}
+                size="sm"
+                variant="outline"
+                className="text-xs font-mono font-bold flex items-center justify-start gap-2 bg-slate-900 text-white hover:bg-slate-800 border-slate-700 hover:border-purple-500/50 py-2.5 px-3 rounded-xl shadow-sm transition-all"
+              >
+                <div className="w-2.5 h-2.5 rounded-full bg-purple-500 animate-ping" />
+                <span className="truncate">Cascade Ripple (payment)</span>
+              </Button>
+
+              <Button
+                onClick={() => handleInject("db_bottleneck", "db-proxy")}
+                disabled={injectAnomaly.isPending}
+                size="sm"
+                variant="outline"
+                className="text-xs font-mono font-bold flex items-center justify-start gap-2 bg-slate-900 text-white hover:bg-slate-800 border-slate-700 hover:border-blue-500/50 py-2.5 px-3 rounded-xl shadow-sm transition-all"
+              >
+                <div className="w-2.5 h-2.5 rounded-full bg-blue-500 animate-ping" />
+                <span className="truncate">DB Bottleneck (proxy)</span>
+              </Button>
+            </div>
+          </GlassCard>
+
           {/* STEP 1 */}
           <GlassCard className="p-5 space-y-3">
             <div className="flex items-center justify-between">
@@ -144,30 +261,34 @@ export default function ExecutionPage() {
               </div>
 
               {/* Decision Summary Card */}
-              <div className="flex flex-col gap-4 p-5 bg-black/30 rounded-2xl border border-white/5">
-                <div className="flex items-center justify-between border-b border-white/10 pb-3">
-                  <span className="text-[10px] uppercase font-bold text-muted-foreground tracking-widest">Decision Summary</span>
-                  <span className="text-[10px] font-mono text-primary/50">ID: {lastDecision.decision_id?.split("-")[0] ?? "—"}</span>
+              <div className="flex flex-col gap-4 p-6 bg-slate-900 text-white rounded-2xl border border-slate-800 shadow-xl">
+                <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+                  <span className="text-[10px] uppercase font-bold text-slate-400 tracking-widest">Decision Summary</span>
+                  <span className="text-[10px] font-mono text-blue-400">ID: {lastDecision.decision_id?.split("-")[0] ?? "—"}</span>
                 </div>
                 <div className="grid grid-cols-2 gap-6">
                   <div className="space-y-1">
-                    <p className="text-[10px] text-muted-foreground uppercase font-semibold">Recommended Action</p>
-                    <div className="flex items-center gap-2">
-                      <div className="p-1.5 bg-primary/10 rounded-lg"><Zap className="w-4 h-4 text-primary" /></div>
-                      <p className="text-2xl font-black uppercase tracking-tight text-foreground">{lastDecision.action}</p>
+                    <p className="text-[10px] text-slate-400 uppercase font-bold tracking-wider">Recommended Action</p>
+                    <div className="flex items-center gap-2.5">
+                      <div className="p-2 bg-blue-500/20 text-blue-400 rounded-xl border border-blue-500/30">
+                        <Zap className="w-5 h-5" />
+                      </div>
+                      <p className="text-3xl font-black uppercase tracking-tight text-white">{lastDecision.action}</p>
                     </div>
                   </div>
                   <div className="space-y-1 text-right">
-                    <p className="text-[10px] text-muted-foreground uppercase font-semibold">Target Resource</p>
-                    <div className="flex items-center gap-2 justify-end">
-                      <p className="text-2xl font-black tracking-tight text-primary uppercase">{lastDecision.target_service}</p>
-                      <div className="p-1.5 bg-primary/10 rounded-lg"><Server className="w-4 h-4 text-primary" /></div>
+                    <p className="text-[10px] text-slate-400 uppercase font-bold tracking-wider">Target Resource</p>
+                    <div className="flex items-center gap-2.5 justify-end">
+                      <p className="text-3xl font-black tracking-tight text-cyan-400 uppercase">{lastDecision.target_service}</p>
+                      <div className="p-2 bg-cyan-500/20 text-cyan-400 rounded-xl border border-cyan-500/30">
+                        <Server className="w-5 h-5" />
+                      </div>
                     </div>
                   </div>
                 </div>
                 {lastDecision.reasoning && (
-                  <div className="p-3 bg-white/5 rounded-xl border border-white/5">
-                    <p className="text-[11px] leading-relaxed text-foreground/80 italic font-medium">
+                  <div className="p-3.5 bg-slate-800/80 rounded-xl border border-slate-700/60">
+                    <p className="text-[11px] leading-relaxed text-slate-200 italic font-medium">
                       "{lastDecision.reasoning.split(". ")[0]}."
                     </p>
                   </div>
@@ -198,8 +319,14 @@ export default function ExecutionPage() {
                 >
                   <CheckCircle className="h-3.5 w-3.5 mr-1.5" /> Approve &amp; Continue
                 </Button>
-                <Button onClick={() => setApproved(false)} variant={approved === false ? "destructive" : "outline"} size="sm">
-                  <XCircle className="h-3.5 w-3.5 mr-1.5" /> Reject
+                <Button 
+                  onClick={handleReject} 
+                  disabled={humanAction.isPending} 
+                  variant={approved === false ? "destructive" : "outline"} 
+                  size="sm"
+                >
+                  {humanAction.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" /> : <XCircle className="h-3.5 w-3.5 mr-1.5" />}
+                  Reject
                 </Button>
                 <Button
                   onClick={() => setShowOverrideModal(true)}
@@ -217,7 +344,7 @@ export default function ExecutionPage() {
           {approved === false && (
             <GlassCard glow="destructive" className="p-4 animate-in fade-in duration-300">
               <p className="text-sm font-bold text-destructive flex items-center gap-2 uppercase">
-                <XCircle className="h-4 w-4" /> Decision rejected — awaiting new analysis cycle.
+                <XCircle className="h-4 w-4" /> Decision rejected by operator — recorded to audit trail.
               </p>
             </GlassCard>
           )}
@@ -230,15 +357,20 @@ export default function ExecutionPage() {
                   <div className="flex items-center justify-center w-8 h-8 rounded-full bg-success/15 text-success text-sm font-black border border-success/20">3</div>
                   <div>
                     <h3 className="text-sm font-black uppercase tracking-tight text-foreground">Execute Action</h3>
-                    <p className="text-[10px] text-muted-foreground">Propagate change to control plane</p>
+                    <p className="text-[10px] text-muted-foreground">Human-approved change — propagate to control plane</p>
                   </div>
                 </div>
-                <Button onClick={handleExecute} disabled={execute.isPending} size="sm" className="bg-success hover:bg-success/90 text-success-foreground font-mono text-xs">
-                  {execute.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" /> : <Play className="h-3.5 w-3.5 mr-1.5" />}
-                  {execute.isPending ? "Executing..." : "Execute Now"}
+                <Button 
+                  onClick={handleExecute} 
+                  disabled={humanAction.isPending} 
+                  size="sm" 
+                  className="bg-success hover:bg-success/90 text-success-foreground font-mono text-xs"
+                >
+                  {humanAction.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" /> : <Play className="h-3.5 w-3.5 mr-1.5" />}
+                  {humanAction.isPending ? "Executing..." : "Execute Now"}
                 </Button>
               </div>
-              {execute.isError && <ErrorState message={execute.error?.message} />}
+              {humanAction.isError && <ErrorState message={humanAction.error?.message} />}
             </GlassCard>
           )}
 
@@ -304,27 +436,48 @@ export default function ExecutionPage() {
             </div>
 
             <div className="space-y-2.5">
-              {autonomousActions.length === 0 ? (
+              {auditLogs.slice(0, 6).length === 0 ? (
                 <div className="p-6 text-center border border-dashed border-white/10 rounded-2xl">
                   <Activity className="w-6 h-6 mx-auto mb-2 text-muted-foreground/30" />
-                  <p className="text-[10px] text-muted-foreground italic">Awaiting autonomous resolutions...</p>
+                  <p className="text-[10px] text-muted-foreground italic">Awaiting operational cycles...</p>
                 </div>
               ) : (
-                autonomousActions.map((log: any, i: number) => (
-                  <div key={i} className="p-3 bg-black/40 rounded-2xl border border-white/5 hover:border-success/20 transition-colors">
-                    <div className="flex items-center justify-between mb-1.5">
-                      <span className="text-[8px] font-bold px-1.5 py-0.5 rounded-full bg-success/10 border border-success/20 text-success uppercase">
-                        Autonomous
-                      </span>
-                      <span className="text-[8px] text-muted-foreground font-mono">
-                        {new Date(log.timestamp).toLocaleTimeString()}
-                      </span>
+                auditLogs.slice(0, 6).map((log: any, i: number) => {
+                  const status = (log.status || "executed").toLowerCase();
+                  const isHuman = status.includes("human") || status === "overridden";
+                  const badgeColor = status === "human_approved" ? "bg-emerald-500/20 text-emerald-400 border-emerald-500/40" :
+                    status === "human_rejected" ? "bg-rose-500/20 text-rose-400 border-rose-500/40" :
+                    status === "overridden" ? "bg-amber-500/20 text-amber-400 border-amber-500/40" :
+                    status === "rejected" ? "bg-red-500/20 text-red-400 border-red-500/40" :
+                    status === "escalated" ? "bg-yellow-500/20 text-yellow-400 border-yellow-500/40" :
+                    "bg-primary/20 text-primary border-primary/40";
+                  const badgeText = status === "human_approved" ? "Human Approved" :
+                    status === "human_rejected" ? "Human Rejected" :
+                    status === "overridden" ? "Manual Override" :
+                    status === "rejected" ? "Guard Blocked" :
+                    status === "escalated" ? "Escalated" :
+                    "Autonomous";
+                  return (
+                    <div key={log.record_id || i} className="p-3 bg-black/40 rounded-2xl border border-white/5 hover:border-primary/30 transition-colors">
+                      <div className="flex items-center justify-between mb-1.5">
+                        <span className={`text-[8px] font-black px-2 py-0.5 rounded-full border uppercase tracking-wider ${badgeColor}`}>
+                          {badgeText}
+                        </span>
+                        <span className="text-[8px] text-muted-foreground font-mono">
+                          {log.timestamp ? new Date(log.timestamp).toLocaleTimeString() : ""}
+                        </span>
+                      </div>
+                      <p className="text-[10px] font-bold text-foreground leading-tight uppercase">
+                        {log.orchestrator_decision ? `${log.orchestrator_decision.action} on ${log.orchestrator_decision.target_service}` : (log.error || "Execution Cycle")}
+                      </p>
+                      {log.error && (
+                        <p className="text-[9px] text-muted-foreground line-clamp-1 mt-0.5 font-medium">
+                          {log.error}
+                        </p>
+                      )}
                     </div>
-                    <p className="text-[10px] font-bold text-foreground leading-tight uppercase">
-                      {log.error || `Executed ${log.orchestrator_decision?.action || "resolution"}`}
-                    </p>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           </div>

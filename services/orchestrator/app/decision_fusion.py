@@ -29,12 +29,12 @@ class DecisionFusion:
     """
 
     def __init__(self):
-        # Base weights for each agent type
+        # Base weights for each agent type (Critic strictly capped < 20% per paper specification)
         self._base_weights = {
-            "operations": 0.30,
-            "risk": 0.25,
+            "operations": 0.35,
+            "risk": 0.30,
             "cost": 0.20,
-            "critic": 0.25,
+            "critic": 0.15,
         }
 
     def fuse(
@@ -153,6 +153,17 @@ class DecisionFusion:
         if total > 0:
             weights = {k: v / total for k, v in weights.items()}
 
+        # Formal safety guarantee (Eq. 12-13): Critic Agent (LLM/RAG) weight STRICTLY capped < 20%
+        if weights.get("critic", 0.0) > 0.199:
+            excess = weights["critic"] - 0.199
+            weights["critic"] = 0.199
+            # Redistribute excess proportionally among deterministic agents
+            other_total = sum(v for k, v in weights.items() if k != "critic")
+            if other_total > 0:
+                for k in weights:
+                    if k != "critic":
+                        weights[k] += excess * (weights[k] / other_total)
+
         return weights
 
     def _determine_target_service(
@@ -164,15 +175,11 @@ class DecisionFusion:
         service_votes: Dict[str, float] = {}
 
         for output in agent_outputs:
-            if output.target_service == "none":
+            if output.target_service in ("none", "all"):
                 continue
-
-            vote_weight = output.confidence
-            if output.action == selected_action:
-                vote_weight *= 2.0  # Double weight for matching action
-
+            weight = output.confidence * output.utility
             service_votes[output.target_service] = (
-                service_votes.get(output.target_service, 0) + vote_weight
+                service_votes.get(output.target_service, 0.0) + weight
             )
 
         if service_votes:

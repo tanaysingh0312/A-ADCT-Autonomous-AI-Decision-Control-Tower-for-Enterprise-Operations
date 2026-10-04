@@ -180,6 +180,26 @@ services:
     depends_on:
       - execution-service
 
+  # ─── Frontend Web UI ─────────────────────────────────────────────
+  frontend:
+    <<: *service-defaults
+    build:
+      context: ./Frontend
+      dockerfile: Dockerfile
+    ports:
+      - "80:80"
+      - "8080:80"
+    depends_on:
+      - telemetry-service
+      - anomaly-service
+      - ops-agent-service
+      - risk-agent-service
+      - cost-agent-service
+      - critic-agent-service
+      - orchestrator-service
+      - execution-service
+      - audit-service
+
   # ─── Monitoring ─────────────────────────────────────────────────
   prometheus:
     image: prom/prometheus:latest

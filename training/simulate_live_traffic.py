@@ -44,15 +44,18 @@ async def run_live_simulation():
             hour = (t % 288) / 12.0
             diurnal = 0.5 + 0.5 * math.sin(2 * math.pi * (hour - 6) / 24)
             
-            # Inject random failure every ~50 steps if none active
-            if failure_remaining <= 0 and rng.random() < 0.05:
-                active_failure = random.choice(SERVICES)
-                failure_remaining = rng.randint(10, 30)
-                print(f"\n[!] INJECTING FAILURE into {active_failure['name']} for {failure_remaining} ticks")
+            # Inject an anomaly every 10 seconds (every 5 ticks at 2s/tick)
+            cycle_phase = t % 10  # 10 ticks = 20s cycle (10s anomaly, 10s nominal)
+            if cycle_phase == 0:
+                # Pick rotating service
+                svc_idx = (t // 10) % len(SERVICES)
+                active_failure = SERVICES[svc_idx]
+                failure_remaining = 5  # Active for 5 ticks = 10 seconds
+                print(f"\n[!] INJECTING ANOMALY: 10s failure burst on '{active_failure['name']}' (Cycle tick {t})")
             elif failure_remaining > 0:
                 failure_remaining -= 1
                 if failure_remaining == 0:
-                    print(f"\n[o] FAILURE RECOVERED on {active_failure['name']}")
+                    print(f"\n[o] ANOMALY RESOLVED on '{active_failure['name']}' -> Returning to Nominal Baseline")
                     active_failure = None
 
             metrics_list = []

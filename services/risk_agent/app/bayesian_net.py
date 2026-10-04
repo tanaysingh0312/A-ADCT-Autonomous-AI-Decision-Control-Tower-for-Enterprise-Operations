@@ -73,6 +73,61 @@ class BayesianRiskNetwork:
         self._failure_history: Dict[str, Dict[str, int]] = {}
         self._success_history: Dict[str, Dict[str, int]] = {}
 
+        # 12 Latent Variables per service (Dynamic Bayesian Network state tracking)
+        # 1. underlying_health
+        # 2. tech_debt_compounding
+        # 3. flaky_restart_history
+        # 4. memory_fragmentation
+        # 5. thread_exhaustion
+        # 6. connection_saturation
+        # 7. downstream_backpressure
+        # 8. cascade_susceptibility
+        # 9. sla_breach_vulnerability
+        # 10. pod_eviction_risk
+        # 11. network_jitter_exposure
+        # 12. blast_radius_volatility
+        self._latent_state: Dict[str, Dict[str, float]] = {}
+
+    def _update_latent_state(self, service: str, metrics, p_failure: float, cascade_risk: float, sla_prob: float) -> Dict[str, float]:
+        """Update the 12 DBN latent variables, carrying temporal technical debt forward."""
+        prev = self._latent_state.get(service, {
+            "underlying_health": 0.95,
+            "tech_debt_compounding": 0.05,
+            "flaky_restart_history": 0.0,
+            "memory_fragmentation": 0.10,
+            "thread_exhaustion": 0.10,
+            "connection_saturation": 0.10,
+            "downstream_backpressure": 0.05,
+            "cascade_susceptibility": 0.05,
+            "sla_breach_vulnerability": 0.05,
+            "pod_eviction_risk": 0.02,
+            "network_jitter_exposure": 0.05,
+            "blast_radius_volatility": 0.10,
+        })
+
+        # Temporal decay & accumulation: technical debt accumulates if restarts happen
+        restarts = getattr(metrics, "restart_count", 0)
+        flakiness = min(1.0, prev["flaky_restart_history"] * 0.9 + (0.3 if restarts > 0 else 0.0))
+        tech_debt = min(1.0, prev["tech_debt_compounding"] * 0.95 + (0.15 * p_failure) + (0.1 * flakiness))
+        underlying_health = max(0.0, min(1.0, 1.0 - (p_failure * 0.6 + tech_debt * 0.4)))
+
+        new_latents = {
+            "underlying_health": float(underlying_health),
+            "tech_debt_compounding": float(tech_debt),
+            "flaky_restart_history": float(flakiness),
+            "memory_fragmentation": float(min(1.0, (metrics.memory_usage / 100.0) * 0.8 + flakiness * 0.2)),
+            "thread_exhaustion": float(min(1.0, (metrics.cpu_usage / 100.0) * 0.7 + (metrics.saturation / 100.0) * 0.3)),
+            "connection_saturation": float(min(1.0, (metrics.request_rate / 8000.0))),
+            "downstream_backpressure": float(min(1.0, (metrics.latency_p99 / 2000.0) * 0.8 + cascade_risk * 0.2)),
+            "cascade_susceptibility": float(cascade_risk),
+            "sla_breach_vulnerability": float(sla_prob),
+            "pod_eviction_risk": float(min(1.0, 0.5 * (metrics.memory_usage / 100.0 > 0.9) + 0.5 * (metrics.cpu_usage > 95.0))),
+            "network_jitter_exposure": float(min(1.0, max(0.0, (metrics.latency_p99 - metrics.latency_p50) / 1500.0))),
+            "blast_radius_volatility": float(min(1.0, cascade_risk * 0.7 + tech_debt * 0.3)),
+        }
+        self._latent_state[service] = new_latents
+        return new_latents
+
     async def evaluate(
         self,
         state_vector: StateVector,
@@ -128,15 +183,22 @@ class BayesianRiskNetwork:
         # 5. Compute SLA breach probability
         sla_breach_prob = self._compute_sla_breach_probability(metrics)
 
-        # 6. Overall risk score
+        # 6. DBN 12 Latent Variables State Update (compounding technical debt)
+        latents = self._update_latent_state(
+            primary_service, metrics, p_failure, cascade_risk, sla_breach_prob
+        )
+        tech_debt = latents["tech_debt_compounding"]
+
+        # 7. Overall risk score incorporating technical debt compounding
         overall_risk = (
-            0.35 * p_failure +
-            0.25 * cascade_risk +
+            0.30 * p_failure +
+            0.20 * cascade_risk +
             0.20 * action_risk +
-            0.20 * sla_breach_prob
+            0.15 * sla_breach_prob +
+            0.15 * tech_debt
         )
 
-        # 7. Anomaly-adjusted risk
+        # 8. Anomaly-adjusted risk
         if anomaly_state:
             anomaly_boost = sum(
                 abs(a.anomaly_score) for a in anomaly_state.anomalies if a.is_anomalous
@@ -146,7 +208,7 @@ class BayesianRiskNetwork:
         # Build reasoning
         reasoning = (
             f"Bayesian risk assessment for '{primary_service}' "
-            f"(health={health_level}): "
+            f"(health={health_level}, tech_debt={tech_debt:.2f}): "
             f"P(failure)={p_failure:.3f}, "
             f"P(cascade)={cascade_risk:.3f}, "
             f"P(action_risk|{best_action.value})={action_risk:.3f}, "
@@ -171,6 +233,8 @@ class BayesianRiskNetwork:
                 "p_failure": p_failure,
                 "cascade_risk": cascade_risk,
                 "sla_breach_prob": sla_breach_prob,
+                "tech_debt": tech_debt,
+                "latent_variables": latents,
                 "action_risks": {k.value: v for k, v in action_risks.items()},
                 "multi_horizon": {
                     "1m": p_failure * 0.8,

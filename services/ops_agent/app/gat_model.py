@@ -102,7 +102,7 @@ if TORCH_AVAILABLE:
             node_feature_dim: int = 8,
             hidden_dim: int = 64,
             num_heads: int = 4,
-            num_layers: int = 2,
+            num_layers: int = 3,
             num_actions: int = 5,
             dropout: float = 0.1,
         ):
@@ -303,7 +303,7 @@ def create_gat_model(config=None):
             node_feature_dim=config.node_feature_dim if config else 8,
             hidden_dim=config.gat_hidden_dim if config else 64,
             num_heads=config.gat_num_heads if config else 4,
-            num_layers=config.gat_num_layers if config else 2,
+            num_layers=config.gat_num_layers if config else 3,
             dropout=config.gat_dropout if config else 0.1,
         )
         model.eval()

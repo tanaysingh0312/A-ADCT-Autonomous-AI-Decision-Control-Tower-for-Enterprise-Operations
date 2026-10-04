@@ -95,7 +95,7 @@ class OpsAgentConfig(BaseServiceConfig):
     # GAT
     gat_hidden_dim: int = 64
     gat_num_heads: int = 4
-    gat_num_layers: int = 2
+    gat_num_layers: int = 3
     gat_dropout: float = 0.1
     node_feature_dim: int = 8
     model_path: str = "models/gat_model.pt"
